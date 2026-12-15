@@ -193,15 +193,24 @@ def handle_budget_compare(args, service: BudgetService) -> None:
 
     print(f"===== {args.month} 예산 비교 =====")
 
+    
     for item in results:
         status = "초과" if item["exceeded"] else "정상"
+
+        if item["budget"] > 0:
+            usage_rate = item["spent"] / item["budget"] * 100
+            usage_text = f"{usage_rate:.1f}%"
+        else:
+            usage_text = "계산 불가 (예산 0원)"
 
         print(f"카테고리: {item['category']}")
         print(f"예산: {item['budget']:,}원")
         print(f"실제 지출: {item['spent']:,}원")
         print(f"잔여 예산: {item['remaining']:,}원")
+        print(f"사용률: {usage_text}")
         print(f"상태: {status}")
         print("-" * 30)
+
 
 
 
