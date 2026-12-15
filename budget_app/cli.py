@@ -141,10 +141,37 @@ def handle_export(args, storage: JSONLStorage) -> None:
     print(f"[내보내기 완료] 파일: {args.file}")
 
 
+
+
 def handle_import(args, storage: JSONLStorage) -> None:
-    """CSV 파일의 거래 내역을 가져온다."""
-    count = storage.import_transactions_csv(args.file)
-    print(f"[가져오기 완료] {count}건의 거래를 추가했습니다.")
+    """CSV 가져오기 결과와 실패 행 파일 위치를 출력한다."""
+    report = storage.import_transactions_csv(args.file)
+
+    print("===== CSV 가져오기 결과 =====")
+    print(f"전체 행 수: {report['total']}건")
+    print(f"가져오기 성공: {report['success']}건")
+    print(f"가져오기 실패: {report['failed']}건")
+
+    if report["errors"]:
+        print("\n실패 내역:")
+        for error in report["errors"]:
+            print(f"- {error}")
+
+        print(
+            f"\n실패한 행의 상세 데이터: {report['rejected_file']}"
+        )
+    else:
+        print("\n실패 내역: 없음")
+        print("실패한 행이 없어 별도 기록할 데이터가 없습니다.")
+
+    if report["success"] > 0:
+        print(
+            f"\n정상 데이터 {report['success']}건을 저장했습니다."
+        )
+    else:
+        print("\n저장할 정상 데이터가 없습니다.")
+
+
 
 
 def handle_budget_add(args, service: BudgetService) -> None:

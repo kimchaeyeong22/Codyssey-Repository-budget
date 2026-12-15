@@ -89,46 +89,153 @@ class JSONLStorage:
                     "tags": ",".join(transaction.tags),
                 })
 
+    
+    
     def import_transactions_csv(self, file_path):
-        """CSV 파일의 거래 내역을 읽어 JSONL에 추가합니다."""
+        """CSV를 검증하고 정상 행은 저장하며 실패 행은 별도 기록한다."""
         imported = []
+        rejected = []
+
+        report = {
+            "total": 0,
+            "success": 0,
+            "failed": 0,
+            "errors": [],
+            "rejected_file": str(
+                self.data_dir / "import_rejected.csv"
+            ),
+        }
+
+        required_fields = [
+            "date",
+            "type",
+            "category",
+            "amount",
+            "memo",
+            "tags",
+        ]
+
+        rejected_fields = [
+            "line_number",
+            *required_fields,
+            "extra_columns",
+            "error",
+        ]
 
         with open(file_path, "r", encoding="utf-8-sig", newline="") as file:
             reader = csv.DictReader(file)
 
-            required_fields = [
-                "date",
-                "type",
-                "category",
-                "amount",
-                "memo",
-                "tags",
-            ]
-
             if reader.fieldnames != required_fields:
                 raise ValueError("CSV 헤더 형식이 올바르지 않습니다.")
 
-            for row in reader:
-                transaction = Transaction(
-                    id=Transaction.generate_id(),
-                    date=row["date"],
-                    type=row["type"],
-                    category=row["category"],
-                    amount=int(row["amount"]),
-                    memo=row["memo"],
-                    tags=[
-                        tag.strip()
-                        for tag in row["tags"].split(",")
-                        if tag.strip()
-                    ],
+            try:
+                for row in reader:
+                    report["total"] += 1
+                    line_number = reader.line_num
+
+                    try:
+                        if None in row:
+                            raise ValueError(
+                                "헤더에 정의되지 않은 추가 열이 있습니다."
+                            )
+
+                        missing_fields = [
+                            field
+                            for field in required_fields
+                            if row.get(field) is None
+                        ]
+
+                        if missing_fields:
+                            raise ValueError(
+                                f"필수 열이 누락되었습니다: "
+                                f"{', '.join(missing_fields)}"
+                            )
+
+                        amount_text = row["amount"].strip()
+
+                        if not amount_text:
+                            raise ValueError("금액이 비어 있습니다.")
+
+                        transaction = Transaction(
+                            id=Transaction.generate_id(),
+                            date=row["date"].strip(),
+                            type=row["type"].strip(),
+                            category=row["category"].strip(),
+                            amount=int(amount_text),
+                            memo=row["memo"].strip(),
+                            tags=[
+                                tag.strip()
+                                for tag in row["tags"].split(",")
+                                if tag.strip()
+                            ],
+                        )
+
+                        imported.append(transaction)
+                        report["success"] += 1
+
+                    except (ValueError, TypeError, KeyError) as error:
+                        report["failed"] += 1
+                        error_message = str(error)
+
+                        report["errors"].append(
+                            f"{line_number}행: {error_message}"
+                        )
+
+                        rejected.append({
+                            "line_number": line_number,
+                            **{
+                                field: row.get(field) or ""
+                                for field in required_fields
+                            },
+                            "extra_columns": ",".join(
+                                str(value)
+                                for value in row.get(None, [])
+                            ),
+                            "error": error_message,
+                        })
+
+            except csv.Error as error:
+                raise ValueError(
+                    f"CSV 파일을 읽는 중 오류가 발생했습니다: {error}"
+                ) from error
+
+        # 실패한 행을 별도 CSV 파일로 기록한다.
+        rejected_path = Path(report["rejected_file"])
+        temp_path = None
+
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8-sig",
+                newline="",
+                dir=self.data_dir,
+                delete=False,
+            ) as temp_file:
+                temp_path = Path(temp_file.name)
+
+                writer = csv.DictWriter(
+                    temp_file,
+                    fieldnames=rejected_fields,
                 )
-                imported.append(transaction)
+                writer.writeheader()
+                writer.writerows(rejected)
 
-        existing = list(self.iter_transactions())
-        existing.extend(imported)
-        self.save_transactions(existing)
+            os.replace(temp_path, rejected_path)
 
-        return len(imported)
+        except Exception:
+            if temp_path is not None and temp_path.exists():
+                temp_path.unlink()
+            raise
+
+        # 정상 행만 기존 거래 데이터에 추가하여 저장한다.
+        if imported:
+            existing = list(self.iter_transactions())
+            existing.extend(imported)
+            self.save_transactions(existing)
+
+        return report
+
+
 
 
     def append_transaction(self, transaction: Transaction) -> None:
